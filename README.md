@@ -11,6 +11,8 @@ npm run dev
 
 Open the local URL printed by Vite. To verify a production build, run `npm run build`.
 
+On Windows, double-click `OPEN_DASHBOARD.cmd` to install dependencies if needed, start the local server, and open the dashboard. Keep its command window open while using the site. Opening `index.html` directly with `file://` will not load Vite's JavaScript modules.
+
 ## Prototype features
 
 - Responsive intelligence dashboard and signal inspector
