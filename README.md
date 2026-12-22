@@ -1,5 +1,11 @@
 # Sentinel — Tamil Nadu Website Checker
 
+## PS1 — Agentic AI for Cybercrime Investigation
+
+The **PS1 Investigation** workspace accepts an incident title, narrative, date, loss amount, website, contact information, transaction reference, and an optional police case number. It extracts URLs, email addresses, phone numbers, and possible UPI IDs from the narrative, and checks a supplied website domain against public RDAP and DNS sources. Private incident records are stored in `fraud_incidents` with owner-only row-level security. Analysts can update status and export a case report.
+
+The current extraction is deterministic. No AI model, police complaint database, phone subscriber database, bank data, or private case registry is connected. A user-entered police case number is marked unverified. Only a domain name is sent to public lookup services; incident text and payment/contact details stay in the private Supabase record.
+
 An English-language public intelligence dashboard for Tamil Nadu website monitoring. Auto Search discovers sites from the official NIC Tamil Nadu website directory and checks their public RDAP registration dates and DNS records. The source directory is refreshed at most once every six hours. A separate manual checker accepts a URL or domain. Enter a URL or domain to see the registered domain, RDAP creation and expiration dates, registrar, current DNS A records, and linked evidence. The result deliberately distinguishes an official `tn.gov.in` domain pattern from an unverified private website. It does not certify safety or ownership.
 
 ## Live site
