@@ -5,7 +5,7 @@ const url = import.meta.env.VITE_SUPABASE_URL;
 const key = import.meta.env.VITE_SUPABASE_PUBLISHABLE_KEY;
 const db = url && key ? createClient(url, key) : null;
 const app = document.getElementById('app');
-const state = { user: null, result: null, history: [], checking: false, error: '', page: 'Check website' };
+const state = { user: null, result: null, history: [], sites: [], scan: null, scanBusy: false, siteFilter: 'All', checking: false, error: '', page: 'Auto Search' };
 const esc = value => String(value ?? '').replace(/[&<>"']/g, char => ({ '&':'&amp;', '<':'&lt;', '>':'&gt;', '"':'&quot;', "'":'&#39;' })[char]);
 const date = value => value ? new Date(value).toLocaleDateString('en-IN', { day:'numeric', month:'short', year:'numeric' }) : 'Not available';
 const age = days => days == null ? 'Not available' : days >= 365 ? `${Math.floor(days / 365)} years, ${Math.floor(days % 365 / 30)} months` : `${days} days`;
@@ -34,21 +34,52 @@ function icon(name, size = 20) {
 }
 
 function resultView(r) {
-  if (!r) return `<div class="start-state"><div class="start-icon">${icon('search', 28)}</div><h3>Website முகவரியுடன் தொடங்குங்கள்</h3><p>மேலே website முகவரியை உள்ளிடுங்கள். நேரடி domain பதிவு மற்றும் DNS தகவல்கள் சரிபார்க்கப்படும்.</p></div>`;
+  if (!r) return `<div class="start-state"><div class="start-icon">${icon('search', 28)}</div><h3>Start with a website address</h3><p>Enter a website address above. Live registration and DNS data will be checked.</p></div>`;
   const official = r.tamil_nadu_scope === 'official_government_domain';
   return `<div class="result-body">
     <div class="result-hero"><div><span class="section-kicker">ANALYSIS RESULT</span><h2>${esc(r.hostname)}</h2><p>Checked ${date(r.checked_at)} · Registered domain ${esc(r.registered_domain)}</p></div><span class="verdict ${official && r.dns_resolves ? 'verified' : 'review'}">${icon(official && r.dns_resolves ? 'check' : 'info', 16)} ${esc(r.assessment)}</span></div>
     <div class="fact-grid"><div class="fact"><span>DOMAIN CREATED</span><strong>${date(r.registration_date)}</strong><small>${esc(age(r.domain_age_days))} old</small></div><div class="fact"><span>REGISTRAR</span><strong>${esc(r.registrar || 'Not available')}</strong><small>From public RDAP record</small></div><div class="fact"><span>DNS STATUS</span><strong>${r.dns_resolves ? 'Resolves' : 'No A record found'}</strong><small>${r.dns_ips?.length ? esc(r.dns_ips.join(', ')) : 'No public IPv4 address returned'}</small></div><div class="fact"><span>DOMAIN EXPIRES</span><strong>${date(r.expiration_date)}</strong><small>Registry information</small></div></div>
-    <div class="evidence-header"><div><span class="section-kicker">EVIDENCE TRAIL</span><h3>இந்த முடிவுக்கான ஆதாரங்கள்</h3></div><span>3 CHECKS</span></div>
+    <div class="evidence-header"><div><span class="section-kicker">EVIDENCE TRAIL</span><h3>Evidence behind this result</h3></div><span>3 CHECKS</span></div>
     <div class="evidence-list">${r.evidence.map(item => `<article class="evidence"><span class="evidence-icon ${esc(item.status)}">${icon(item.status === 'pass' ? 'check' : 'info', 17)}</span><div><strong>${esc(item.label)}</strong><p>${esc(item.detail)}</p><a href="${esc(item.source)}" target="_blank" rel="noopener noreferrer">View source ${icon('external', 13)}</a></div><span class="evidence-status ${esc(item.status)}">${item.status === 'pass' ? 'Found' : item.status === 'warn' ? 'Review' : 'Unknown'}</span></article>`).join('')}</div>
     <div class="care-note">${icon('info', 18)}<p>${esc(r.note)} ${official ? 'The government domain pattern matches; this check does not inspect individual page content.' : 'For a private site, confirm its Tamil Nadu connection through a known official organisation page or direct contact.'}</p></div>
   </div>`;
 }
 
+function autoPage() {
+  const recent = state.sites.filter(site => site.domain_age_days != null && site.domain_age_days <= 180);
+  const review = state.sites.filter(site => !site.dns_resolves || !site.registration_date);
+  const shown = state.siteFilter === 'Recent' ? recent : state.siteFilter === 'Review' ? review : state.sites;
+  return `<div class="page-title"><div><div class="eyebrow">TAMIL NADU DIGITAL INTELLIGENCE</div><h1>Auto Search</h1><p>Automatically review websites published in the official NIC Tamil Nadu directory.</p></div><div class="title-mark">${icon('shield', 28)}</div></div>
+    <section class="auto-hero"><div><span class="section-kicker">SOURCE-BASED MONITORING</span><h2>Website intelligence, made clear.</h2><p>Sentinel discovers listed websites, checks domain registration and DNS, then highlights records needing a closer look. Every site links back to its official directory source.</p><div class="auto-actions"><button id="autoScanButton" ${state.scanBusy ? 'disabled' : ''}>${state.scanBusy ? 'Scanning…' : `Run Auto Search ${icon('arrow', 17)}`}</button><span>Last successful scan: ${state.scan?.last_success_at ? date(state.scan.last_success_at) : 'Not yet run'}</span></div></div><div class="orbit-graphic"><span class="orbit-center">${icon('shield', 32)}</span><i></i><i></i><i></i></div></section>
+    ${state.error ? `<div class="error">${esc(state.error)}</div>` : ''}
+    <div class="stat-grid"><article><span>WEBSITES DISCOVERED</span><strong>${state.sites.length}</strong><small>NIC Tamil Nadu directory</small></article><article><span>RECENTLY REGISTERED</span><strong>${recent.length}</strong><small>Within the last 180 days</small></article><article><span>NEEDS REVIEW</span><strong>${review.length}</strong><small>Missing DNS or registration data</small></article><article><span>PUBLIC CASE RECORDS</span><strong>—</strong><small>No authorized case feed connected</small></article></div>
+    <section class="sites-panel"><div class="sites-head"><div><span class="section-kicker">DISCOVERED FROM OFFICIAL SOURCE</span><h2>Website inventory</h2><p>Registration age belongs to the registered domain; a subdomain may have been created later.</p></div><a href="https://tn.nic.in/publication/list-of-websites/" target="_blank" rel="noopener noreferrer">View NIC directory ${icon('external', 14)}</a></div><div class="site-filters">${['All','Recent','Review'].map(filter => `<button class="${state.siteFilter === filter ? 'selected' : ''}" data-site-filter="${filter}">${filter} <span>${filter === 'All' ? state.sites.length : filter === 'Recent' ? recent.length : review.length}</span></button>`).join('')}</div><div class="site-table"><div class="site-table-head"><span>WEBSITE</span><span>REGISTERED DOMAIN AGE</span><span>DNS</span><span></span></div>${shown.length ? shown.map(site => `<div class="site-row"><div><strong>${esc(site.site_name)}</strong><small>${esc(site.hostname)}</small></div><div><strong>${esc(age(site.domain_age_days))}</strong><small>${date(site.registration_date)}</small></div><span class="dns-badge ${site.dns_resolves ? 'up' : 'down'}">${site.dns_resolves ? 'Resolves' : 'Review'}</span><button data-inspect="${esc(site.hostname)}">Inspect ${icon('arrow', 14)}</button></div>`).join('') : `<div class="no-sites">${state.sites.length ? 'No websites match this filter.' : 'Starting the first public-source scan…'}</div>`}</div></section>
+    <section class="data-note"><div>${icon('info', 20)}</div><div><h3>What Auto Search can verify</h3><p>These are websites from an <a href="https://tn.nic.in/publication/list-of-websites/" target="_blank" rel="noopener noreferrer">official NIC directory</a>. A recent domain, missing DNS record, or complaint report is a lead for an analyst—not proof of fraud. Police complaints and case numbers are not shown until an authorized records source is connected. This inventory is not a census of every Tamil Nadu website.</p></div></section>`;
+}
+
+async function loadDirectory({ refresh = true } = {}) {
+  if (!db) return;
+  state.scanBusy = refresh; render();
+  if (refresh) {
+    const { data, error } = await db.functions.invoke('auto-scan-tn', { body: {} });
+    if (error || data?.error) state.error = data?.error || error.message;
+  }
+  const [sites, scan] = await Promise.all([
+    db.from('directory_sites').select('*').order('site_name').limit(100),
+    db.from('directory_scan_runs').select('*').eq('id', 1).maybeSingle(),
+  ]);
+  state.sites = sites.data || [];
+  state.scan = scan.data || null;
+  state.scanBusy = false; render();
+}
+
 function render() {
   const results = state.page === 'Check website';
-  app.innerHTML = `<div class="shell"><aside class="sidebar"><div class="brand"><span class="brand-icon">${icon('shield', 22)}</span><div><strong>SENTINEL</strong><small>TAMIL NADU WEBSITE INTELLIGENCE</small></div></div><div class="nav-label">WORKSPACE</div><nav><button class="nav-item ${results ? 'active' : ''}" data-page="Check website">${icon('search', 18)} Website ஆய்வு</button><button class="nav-item ${!results ? 'active' : ''}" data-page="How it works">${icon('info', 18)} எப்படி இயங்குகிறது?</button></nav><div class="sidebar-bottom"><div class="scope-card"><span class="scope-dot"></span><strong>TAMIL NADU FOCUS</strong><p>Official Tamil Nadu government domains can be identified by their domain hierarchy. Other sites need independent affiliation proof.</p></div><div class="identity">${state.user ? `<span class="avatar">${esc(state.user.email?.slice(0, 2).toUpperCase())}</span><div><strong>Signed in</strong><small>${esc(state.user.email)}</small></div>` : `<span class="avatar">${icon('globe', 18)}</span><div><strong>பொது ஆய்வு</strong><small>உள்நுழைவு தேவையில்லை</small></div>`}</div></div></aside>
-  <div class="main"><header class="topbar"><div class="crumb">Sentinel <span>/</span> ${results ? 'Website checker' : 'How it works'}</div><span class="top-scope"><span class="scope-dot"></span> TAMIL NADU SCOPE</span></header><main class="content">${results ? `<div class="page-title"><div><div class="eyebrow">DOMAIN ORIGIN INTELLIGENCE</div><h1>இந்த website நம்பகமானதா?</h1><p>உங்கள் தகவல் அல்லது பணத்தை வழங்கும் முன் domain பற்றிய ஆதாரங்களைச் சரிபாருங்கள்.</p></div><div class="title-mark">${icon('shield', 28)}</div></div><section class="checker-card"><div class="checker-heading"><span class="checker-step">01</span><div><h2>சரிபார்க்க வேண்டிய website-ஐ உள்ளிடுங்கள்</h2><p>முழு URL அல்லது domain பெயரை உள்ளிடலாம்.</p></div></div><form id="checkForm" class="check-form"><div class="url-input">${icon('globe', 20)}<input id="domainInput" type="text" placeholder="Example: www.tn.gov.in" required maxlength="250" autocomplete="url" aria-label="Website URL or domain" /></div><button type="submit" ${state.checking ? 'disabled' : ''}>${state.checking ? 'Checking…' : `சரிபார் ${icon('arrow', 18)}`}</button></form><div class="example-row"><span>உதாரணம்</span><button data-example="www.tn.gov.in">www.tn.gov.in ${icon('arrow', 13)}</button><span class="example-hint">அல்லது உங்கள் தமிழ்நாடு website-ஐ உள்ளிடுங்கள்</span></div>${state.error ? `<div class="error">${esc(state.error)}</div>` : ''}</section><section class="results-card">${resultView(state.result)}</section>${state.user && state.history.length ? `<section class="history-card"><div class="history-head"><div><span class="section-kicker">SAVED TO YOUR WORKSPACE</span><h2>Recent checks</h2></div>${icon('history', 20)}</div><div class="history-list">${state.history.map(item => `<button data-history="${esc(item.id)}"><span>${icon('globe', 16)} ${esc(item.hostname)}</span><small>${date(item.checked_at)}</small><b>${esc(item.assessment)}</b></button>`).join('')}</div></section>` : ''}` : `<div class="page-title"><div><div class="eyebrow">METHODOLOGY</div><h1>இந்த checker எப்படி வேலை செய்கிறது?</h1><p>ஒவ்வொரு முடிவிலும் ஆதாரமும் அதன் வரம்பும் தெளிவாகக் காட்டப்படும்.</p></div></div><div class="method-grid"><article><span>01</span>${icon('globe', 25)}<h2>Domain pattern</h2><p>A <code>tn.gov.in</code> subdomain is identified as part of the Tamil Nadu government domain hierarchy. A similar-looking name is not treated as official.</p></article><article><span>02</span>${icon('clock', 25)}<h2>Registration age</h2><p>The creation date, expiration date and registrar come from the domain's public RDAP registry record when available. Subdomains inherit the registered domain's age.</p></article><article><span>03</span>${icon('link', 25)}<h2>DNS records</h2><p>Public DNS shows whether the exact hostname currently resolves. It does not prove who operates the website or whether its content is safe.</p></article></div><div class="method-note"><h2>முடிவின் அர்த்தம் என்ன?</h2><p>“Official domain pattern verified” means the address matches <code>tn.gov.in</code> and resolves. Other domains remain “Ownership needs verification” until their Tamil Nadu connection is confirmed independently. This checker does not certify a business, scan for malware, or inspect TLS certificates.</p><button class="back-button" data-page="Check website">Website-ஐ சரிபார் ${icon('arrow', 16)}</button></div>`}<footer>Sentinel · Tamil Nadu website intelligence · Evidence first</footer></main></div></div>`;
+  app.innerHTML = `<div class="shell"><aside class="sidebar"><div class="brand"><span class="brand-icon">${icon('shield', 22)}</span><div><strong>SENTINEL</strong><small>TAMIL NADU WEBSITE INTELLIGENCE</small></div></div><div class="nav-label">WORKSPACE</div><nav><button class="nav-item ${state.page === 'Auto Search' ? 'active' : ''}" data-page="Auto Search">${icon('globe', 18)} Auto Search</button><button class="nav-item ${results ? 'active' : ''}" data-page="Check website">${icon('search', 18)} Website checker</button><button class="nav-item ${state.page === 'How it works' ? 'active' : ''}" data-page="How it works">${icon('info', 18)} How it works</button></nav><div class="sidebar-bottom"><div class="scope-card"><span class="scope-dot"></span><strong>TAMIL NADU FOCUS</strong><p>Official Tamil Nadu government domains can be identified by their domain hierarchy. Other sites need independent affiliation proof.</p></div><div class="identity">${state.user ? `<span class="avatar">${esc(state.user.email?.slice(0, 2).toUpperCase())}</span><div><strong>Signed in</strong><small>${esc(state.user.email)}</small></div>` : `<span class="avatar">${icon('globe', 18)}</span><div><strong>Public checker</strong><small>No account needed</small></div>`}</div></div></aside>
+  <div class="main"><header class="topbar"><div class="crumb">Sentinel <span>/</span> ${state.page}</div><span class="top-scope"><span class="scope-dot"></span> TAMIL NADU SCOPE</span></header><main class="content">${state.page === 'Auto Search' ? autoPage() : results ? `<div class="page-title"><div><div class="eyebrow">DOMAIN ORIGIN INTELLIGENCE</div><h1>Is this website trustworthy?</h1><p>Review the domain evidence before sharing information or making a payment.</p></div><div class="title-mark">${icon('shield', 28)}</div></div><section class="checker-card"><div class="checker-heading"><span class="checker-step">01</span><div><h2>Enter a website to investigate</h2><p>Paste the full URL or type a domain name.</p></div></div><form id="checkForm" class="check-form"><div class="url-input">${icon('globe', 20)}<input id="domainInput" type="text" placeholder="Example: www.tn.gov.in" required maxlength="250" autocomplete="url" aria-label="Website URL or domain" /></div><button type="submit" ${state.checking ? 'disabled' : ''}>${state.checking ? 'Checking…' : `Check website ${icon('arrow', 18)}`}</button></form><div class="example-row"><span>TRY AN EXAMPLE</span><button data-example="www.tn.gov.in">www.tn.gov.in ${icon('arrow', 13)}</button><span class="example-hint">or enter a website you want to review</span></div>${state.error ? `<div class="error">${esc(state.error)}</div>` : ''}</section><section class="results-card">${resultView(state.result)}</section>${state.user && state.history.length ? `<section class="history-card"><div class="history-head"><div><span class="section-kicker">SAVED TO YOUR WORKSPACE</span><h2>Recent checks</h2></div>${icon('history', 20)}</div><div class="history-list">${state.history.map(item => `<button data-history="${esc(item.id)}"><span>${icon('globe', 16)} ${esc(item.hostname)}</span><small>${date(item.checked_at)}</small><b>${esc(item.assessment)}</b></button>`).join('')}</div></section>` : ''}` : `<div class="page-title"><div><div class="eyebrow">METHODOLOGY</div><h1>How the checker works</h1><p>Auto Search reads the NIC Tamil Nadu directory, then checks public registration and DNS data for each listed website.</p></div></div><div class="method-grid"><article><span>01</span>${icon('globe', 25)}<h2>Domain pattern</h2><p>A <code>tn.gov.in</code> subdomain is identified as part of the Tamil Nadu government domain hierarchy. A similar-looking name is not treated as official.</p></article><article><span>02</span>${icon('clock', 25)}<h2>Registration age</h2><p>The creation date, expiration date and registrar come from the domain's public RDAP registry record when available. Subdomains inherit the registered domain's age.</p></article><article><span>03</span>${icon('link', 25)}<h2>DNS records</h2><p>Public DNS shows whether the exact hostname currently resolves. It does not prove who operates the website or whether its content is safe.</p></article></div><div class="method-note"><h2>What the verdict means</h2><p>Auto Search refreshes the NIC directory at most once every six hours. A manually entered website is checked against RDAP and DNS. “Official domain pattern verified” means the address matches <code>tn.gov.in</code> and resolves. Other domains remain “Ownership needs verification.” Complaint counts, case records, malware scans, and TLS certificate checks require additional authorized sources and are not currently performed.</p><button class="back-button" data-page="Check website">Check website ${icon('arrow', 16)}</button></div>`}<footer>Sentinel · Tamil Nadu website intelligence · Evidence first</footer></main></div></div>`;
+  document.getElementById('autoScanButton')?.addEventListener('click', () => { state.error=''; loadDirectory({refresh:true}); });
+  document.querySelectorAll('[data-site-filter]').forEach(button => button.onclick = () => { state.siteFilter=button.dataset.siteFilter; render(); });
+  document.querySelectorAll('[data-inspect]').forEach(button => button.onclick = () => { state.page='Check website'; render(); document.getElementById('domainInput').value=button.dataset.inspect; document.getElementById('checkForm').requestSubmit(); });
   document.querySelectorAll('[data-page]').forEach(button => button.onclick = () => { state.page = button.dataset.page; render(); });
   document.querySelectorAll('[data-example]').forEach(button => button.onclick = () => { document.getElementById('domainInput').value = button.dataset.example; document.getElementById('checkForm').requestSubmit(); });
   document.querySelectorAll('[data-history]').forEach(button => button.onclick = () => { state.result = state.history.find(item => item.id === button.dataset.history)?.result || null; render(); });
@@ -72,7 +103,38 @@ async function checkWebsite(event) {
   }
 }
 
+function initParticles() {
+  if (window.matchMedia('(prefers-reduced-motion: reduce)').matches) return;
+  const canvas = document.createElement('canvas');
+  canvas.className = 'particle-field';
+  canvas.setAttribute('aria-hidden', 'true');
+  document.body.prepend(canvas);
+  const context = canvas.getContext('2d');
+  const points = Array.from({ length: 75 }, () => ({ x: Math.random(), y: Math.random(), radius: Math.random() * 1.5 + 0.4, speed: Math.random() * 0.00005 + 0.00001 }));
+  let width = 0, height = 0, mouseX = 0, mouseY = 0, frame = 0;
+  const resize = () => { const scale = Math.min(window.devicePixelRatio || 1, 2); width = window.innerWidth; height = window.innerHeight; canvas.width = width * scale; canvas.height = height * scale; context.setTransform(scale, 0, 0, scale, 0, 0); };
+  window.addEventListener('resize', resize);
+  window.addEventListener('pointermove', event => { mouseX = (event.clientX / width - 0.5) * 32; mouseY = (event.clientY / height - 0.5) * 32; });
+  resize();
+  const draw = () => {
+    frame++;
+    if (!document.hidden) {
+      context.clearRect(0, 0, width, height);
+      for (const point of points) {
+        const x = point.x * width + mouseX * (0.5 + point.radius / 2);
+        const y = ((point.y + frame * point.speed) % 1) * height + mouseY * (0.5 + point.radius / 2);
+        context.beginPath(); context.arc(x, y, point.radius, 0, Math.PI * 2);
+        context.fillStyle = `rgba(142, 166, 255, ${0.2 + point.radius * 0.12})`;
+        context.fill();
+      }
+    }
+    requestAnimationFrame(draw);
+  };
+  draw();
+}
+
 if (db) {
   db.auth.onAuthStateChange((_event, session) => { state.user = session?.user || null; if (state.user) loadHistory(); else render(); });
-  db.auth.getSession().then(({ data }) => { state.user = data.session?.user || null; render(); if (state.user) loadHistory(); });
+  db.auth.getSession().then(({ data }) => { state.user = data.session?.user || null; render(); if (state.user) loadHistory(); loadDirectory({refresh:true}); });
 } else render();
+initParticles();
